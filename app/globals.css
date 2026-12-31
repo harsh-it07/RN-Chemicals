@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+:root{--bg:#f8fafc;--fg:#0f172a;--dim:#475569;--brand:#b5121b;--glass:rgb(255 255 255/.6);--edge:rgb(255 255 255/.5);--line:rgb(0 0 0/.07);--a:#fecdd3;--b:#cbd5e1}
+.dark{--bg:#0b0e14;--fg:#f1f5f9;--dim:#9aa7ba;--brand:#e23b43;--glass:rgb(0 0 0/.25);--edge:rgb(255 255 255/.1);--line:rgb(255 255 255/.08);--a:#4c1219;--b:#1e293b}
+@theme inline{--font-sans:"Inter Variable","Noto Sans Devanagari Variable",-apple-system,system-ui,sans-serif;--color-background:var(--bg);--color-foreground:var(--fg);--color-card:var(--glass);--color-card-foreground:var(--fg);--color-primary:var(--brand);--color-primary-foreground:#fff;--color-secondary:var(--glass);--color-secondary-foreground:var(--fg);--color-muted:var(--line);--color-muted-foreground:var(--dim);--color-accent:var(--line);--color-accent-foreground:var(--fg);--color-destructive:var(--brand);--color-border:var(--line);--color-input:var(--line);--color-ring:var(--brand)}
+@utility glass{background:var(--glass);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--edge);box-shadow:0 0 0 1px var(--line),0 20px 40px -20px rgb(0 0 0/.15)}
+body{background:radial-gradient(45rem 30rem at 95% 0,var(--a),transparent),radial-gradient(40rem 35rem at 0 75%,var(--b),transparent),var(--bg);background-attachment:fixed;color:var(--fg);min-height:100dvh;-webkit-font-smoothing:antialiased}
+@media print{
+  @page{size:A4;margin:12mm}
+  html,body{background:#fff!important;color:#000!important;min-height:auto!important}
+  header,nav,.print-hide{display:none!important}
+  main{max-width:none!important;margin:0!important;padding:0!important}
+  .print-receipt{display:block!important;background:#fff!important;color:#000!important;border:0!important;box-shadow:none!important;padding:0!important}
+}
