@@ -15,6 +15,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { createClient } from "@/lib/supabase/client";
 import { lists, money, type Product } from "@/lib/catalog";
+import {
+  MAX_STOCK_QTY,
+  MIN_STOCK_QTY,
+  parseStockQty,
+  parseUnitRate,
+} from "@/lib/quantities";
+import { safeImageSrc } from "@/lib/safe-url";
 import { downloadCsv } from "@/lib/quotes";
 
 export type AdminProduct = Omit<Product, "category"> & {
@@ -193,18 +200,26 @@ export function Products({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const baseRate = Number(form.base_rate);
+    const baseRate = parseUnitRate(form.base_rate);
     const gstPercent = Number(form.gst_percent);
     const categoryId = Number(form.category_id);
-    const trimmedStock = form.stock.trim();
-    const stock = trimmedStock === "" ? null : Math.max(0, Math.floor(Number(trimmedStock)));
+    const stockParsed = parseStockQty(form.stock);
 
-    if (!categoryId || Number.isNaN(baseRate) || baseRate <= 0) {
-      return setMsg("Choose a category and enter a valid base rate above 0.");
+    if (!categoryId || baseRate === null) {
+      return setMsg("Choose a category and enter a valid positive base rate.");
     }
-    if (stock !== null && Number.isNaN(stock)) {
-      return setMsg("Stock must be a whole number of 0 or more.");
+    if (!Number.isFinite(gstPercent) || gstPercent < 0 || gstPercent > 40) {
+      return setMsg("GST must be between 0% and 40%.");
     }
+    if (!stockParsed.ok) {
+      return setMsg(stockParsed.error);
+    }
+    const rawImageUrl = form.image_url.trim();
+    const validatedImageUrl = rawImageUrl ? safeImageSrc(rawImageUrl) : null;
+    if (rawImageUrl && !validatedImageUrl) {
+      return setMsg("Image URL must be an https:// URL or a /products/... path.");
+    }
+    const stock = stockParsed.value;
 
     const row = {
       name_en: form.name_en.trim(),
@@ -217,7 +232,7 @@ export function Products({
       category_id: categoryId,
       price_list: form.price_list,
       stock,
-      image_url: form.image_url.trim() || null,
+      image_url: validatedImageUrl,
       is_active: form.is_active,
     };
 
@@ -261,19 +276,32 @@ export function Products({
     if (!ALLOWED_MIME.has(file.type)) {
       return setMsg("Please choose a JPG, PNG, or WebP image.");
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      return setMsg("Image must be under 2 MB.");
+    if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+      return setMsg("Image must be between 1 byte and 2 MB.");
     }
     setUploading(true);
     setMsg("");
-    const bucket = createClient().storage.from("product-images");
-    const ext = file.type.split("/")[1];
-    const path = `${crypto.randomUUID()}.${ext}`;
-    const { error } = await bucket.upload(path, file);
-    setUploading(false);
-    if (error) return setMsg(error.message);
-    setField("image_url", bucket.getPublicUrl(path).data.publicUrl);
-    setMsg("Photo uploaded. Click Save product to apply it.");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/admin/upload-image", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        url?: string;
+        error?: string;
+      };
+      setUploading(false);
+      if (!res.ok || !json.url) {
+        return setMsg(json.error ?? "Photo upload failed. Please try again.");
+      }
+      setField("image_url", json.url);
+      setMsg("Photo uploaded and signature verified. Click Save product to apply it.");
+    } catch {
+      setUploading(false);
+      setMsg("Network error during photo upload. Please try again.");
+    }
   }
 
   async function removeProduct() {
@@ -291,12 +319,11 @@ export function Products({
   }
 
   async function updateStock(product: AdminProduct, rawValue: string) {
-    const trimmed = rawValue.trim();
-    const nextStock =
-      trimmed === "" ? null : Math.max(0, Math.floor(Number(trimmed)));
-    if (nextStock !== null && Number.isNaN(nextStock)) {
-      return setMsg("Stock must be a whole number of 0 or more.");
+    const parsed = parseStockQty(rawValue);
+    if (!parsed.ok) {
+      return setMsg(`${product.name_en}: ${parsed.error}`);
     }
+    const nextStock = parsed.value;
     setBusyId(product.id);
     const { error } = await createClient()
       .from("products")
@@ -316,11 +343,18 @@ export function Products({
   }
 
   async function adjustStock(product: AdminProduct, delta: number) {
-    const base =
-      stockDrafts[product.id] !== undefined
-        ? Number(stockDrafts[product.id]) || 0
-        : product.stock ?? 0;
-    const next = Math.max(0, Math.floor(base + delta));
+    let base = product.stock ?? 0;
+    if (stockDrafts[product.id] !== undefined) {
+      const parsed = parseStockQty(stockDrafts[product.id]);
+      if (!parsed.ok) return setMsg(`${product.name_en}: ${parsed.error}`);
+      base = parsed.value ?? 0;
+    }
+    const next = base + delta;
+    if (next < MIN_STOCK_QTY || next > MAX_STOCK_QTY) {
+      return setMsg(
+        `${product.name_en}: stock must stay between ${MIN_STOCK_QTY} and ${MAX_STOCK_QTY.toLocaleString("en-IN")}.`,
+      );
+    }
     await updateStock(product, String(next));
   }
 
@@ -544,7 +578,9 @@ export function Products({
               </span>
               <Input
                 type="number"
-                min="0"
+                inputMode="numeric"
+                min={MIN_STOCK_QTY}
+                max={MAX_STOCK_QTY}
                 step="1"
                 placeholder="e.g. 50"
                 value={form.stock}
@@ -611,11 +647,11 @@ export function Products({
                 onChange={(e) => uploadPhoto(e.target.files?.[0])}
               />
             </label>
-            {form.image_url && (
+            {safeImageSrc(form.image_url) && (
               <div className="flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={form.image_url}
+                  src={safeImageSrc(form.image_url)!}
                   alt="Product preview"
                   className="h-16 w-16 rounded-xl border object-cover"
                 />
@@ -745,10 +781,10 @@ export function Products({
                   }`}
                 >
                   <div className="flex min-w-0 items-start gap-3">
-                    {p.image_url ? (
+                    {safeImageSrc(p.image_url) ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
-                        src={p.image_url}
+                        src={safeImageSrc(p.image_url)!}
                         alt={p.name_en}
                         className="size-11 shrink-0 rounded-xl border object-cover"
                       />
@@ -792,7 +828,9 @@ export function Products({
                       </Button>
                       <Input
                         type="number"
-                        min="0"
+                        inputMode="numeric"
+                        min={MIN_STOCK_QTY}
+                        max={MAX_STOCK_QTY}
                         step="1"
                         aria-label={`Stock for ${p.name_en}`}
                         placeholder="—"

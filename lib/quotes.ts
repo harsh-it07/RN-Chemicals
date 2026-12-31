@@ -20,6 +20,8 @@ export type Quote = {
   customer_note: string | null;
   created_at: string;
   updated_at?: string;
+  stock_deducted_at?: string | null;
+  stock_restocked_at?: string | null;
   quote_items: QuoteItem[];
 };
 
@@ -92,16 +94,30 @@ export const statusMeta: Record<
 
 export const isFinal = (s: string) =>
   ["finalized", "accepted", "dispatched"].includes(s);
-export const isLocked = (s: string) => ["accepted", "dispatched"].includes(s);
+export const isLocked = (s: string) =>
+  ["accepted", "dispatched", "declined", "cancelled"].includes(s);
+
+export const allowedTransitions: Record<string, readonly QuoteStatus[]> = {
+  pending: ["pending", "negotiating", "finalized", "declined", "cancelled"],
+  negotiating: ["negotiating", "finalized", "declined", "cancelled"],
+  finalized: ["finalized", "negotiating", "accepted", "declined", "cancelled"],
+  accepted: ["accepted", "dispatched", "cancelled"],
+  dispatched: ["dispatched"],
+  declined: ["declined"],
+  cancelled: ["cancelled"],
+};
+
+export function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
 export const listTotal = (q: Quote) =>
-  q.quote_items.reduce(
-    (s, i) =>
-      s +
-      Number(i.quantity) *
-        Number(i.base_rate) *
-        (1 + Number(i.gst_percent) / 100),
-    0,
+  round2(
+    q.quote_items.reduce((s, i) => {
+      const taxable = round2(Number(i.quantity) * Number(i.base_rate));
+      const gst = round2((taxable * Number(i.gst_percent)) / 100);
+      return s + round2(taxable + gst);
+    }, 0),
   );
 
 export const date = (s: string) =>
@@ -135,27 +151,32 @@ export function calcOrderTotals(
           ? Number(i.final_negotiated_rate)
           : null;
     const unitRate =
-      negotiated !== null && negotiated > 0 ? negotiated : baseRate;
-    const taxable = qty * unitRate;
-    const gst = (taxable * gstPercent) / 100;
-    const lineTotal = taxable + gst;
-    const listLineTotal = qty * baseRate * (1 + gstPercent / 100);
+      negotiated !== null && negotiated > 0 ? round2(negotiated) : round2(baseRate);
+    const taxable = round2(qty * unitRate);
+    const gst = round2((taxable * gstPercent) / 100);
+    const lineTotal = round2(taxable + gst);
+    const listTaxable = round2(qty * round2(baseRate));
+    const listLineTotal = round2(
+      listTaxable + round2((listTaxable * gstPercent) / 100),
+    );
     return { item: i, unitRate, qty, gstPercent, taxable, gst, lineTotal, listLineTotal };
   });
 
-  const subtotal = lines.reduce((s, l) => s + l.taxable, 0);
-  const gstTotal = lines.reduce((s, l) => s + l.gst, 0);
-  const grandTotal = subtotal + gstTotal;
-  const listGrandTotal = lines.reduce((s, l) => s + l.listLineTotal, 0);
+  const subtotal = round2(lines.reduce((s, l) => s + l.taxable, 0));
+  const gstTotal = round2(lines.reduce((s, l) => s + l.gst, 0));
+  const grandTotal = round2(subtotal + gstTotal);
+  const cgst = round2(gstTotal / 2);
+  const sgst = round2(gstTotal - cgst);
+  const listGrandTotal = round2(lines.reduce((s, l) => s + l.listLineTotal, 0));
   return {
     lines,
     subtotal,
     gstTotal,
-    cgst: gstTotal / 2,
-    sgst: gstTotal / 2,
+    cgst,
+    sgst,
     grandTotal,
     listGrandTotal,
-    savings: Math.max(0, listGrandTotal - grandTotal),
+    savings: Math.max(0, round2(listGrandTotal - grandTotal)),
   };
 }
 
@@ -235,12 +256,13 @@ function csvCell(value: unknown): string {
 }
 
 export function downloadCsv(filename: string, rows: unknown[][]): void {
+  const safeName = filename.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "export.csv";
   const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
   const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
   const link = document.createElement("a");
   const objectUrl = URL.createObjectURL(blob);
   link.href = objectUrl;
-  link.download = filename;
+  link.download = safeName;
   link.click();
   URL.revokeObjectURL(objectUrl);
 }

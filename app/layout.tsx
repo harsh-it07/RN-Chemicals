@@ -1,4 +1,3 @@
-import "@fontsource-variable/inter";
 import "@fontsource-variable/noto-sans-devanagari";
 import "./globals.css";
 import { Providers } from "@/components/providers";
@@ -9,5 +8,5 @@ export const viewport = { width: "device-width", initialScale: 1, viewportFit: "
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en" suppressHydrationWarning><body><Providers><Nav />
-    <main className="mx-auto max-w-6xl px-5 pt-10 pb-32">{children}</main></Providers></body></html>;
+    <main className="mx-auto max-w-6xl px-5 pt-8 pb-36 sm:px-6 sm:pt-10 md:pb-20">{children}</main></Providers></body></html>;
 }

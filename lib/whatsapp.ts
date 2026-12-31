@@ -1,5 +1,11 @@
 import { money } from "./catalog";
-import { calcOrderTotals, date, statusMeta, type Quote } from "./quotes";
+import {
+  amountInWordsINR,
+  calcOrderTotals,
+  dateTime,
+  statusMeta,
+  type Quote,
+} from "./quotes";
 
 export const BUSINESS_PHONE_DISPLAY = "94146 95652";
 export const BUSINESS_PHONE_TEL = "+919414695652";
@@ -12,8 +18,8 @@ export function normalizeWhatsAppPhone(phone: string): string {
 }
 
 const footerByStatus: Record<string, string> = {
-  pending: "We have received your request and will share your best rate shortly.",
-  negotiating: "Here is our updated rate summary. Please reply to confirm.",
+  pending: "New order bill / quote request — please confirm availability and final rates.",
+  negotiating: "Here is the updated bill & rate summary. Please reply to confirm.",
   finalized: "Your quote is finalized! Please accept it in My quotes or reply here to confirm.",
   accepted: "Thank you for confirming! We are preparing your order for dispatch.",
   dispatched: "Your order has been dispatched. Thank you for your business!",
@@ -28,30 +34,48 @@ export function formatOrderWhatsAppMessage(
   const totals = calcOrderTotals(q.quote_items);
   const statusLabel = statusMeta[q.status]?.label ?? q.status;
   const heading = ["accepted", "dispatched"].includes(q.status)
-    ? "Order Receipt"
-    : "Quote / Estimate";
+    ? "ORDER BILL & RECEIPT"
+    : "ORDER BILL / QUOTE";
+  const compact = totals.lines.length > 20;
+
+  const itemLines = totals.lines.flatMap((l, idx) => {
+    const asked =
+      l.item.requested_rate !== null &&
+      Math.abs(Number(l.item.requested_rate) - l.unitRate) > 0.001
+        ? ` (Asked: ${money(Number(l.item.requested_rate))})`
+        : "";
+    if (compact) {
+      return [
+        `${idx + 1}. ${l.item.name_en} — ${l.qty} ${l.item.uom} × ${money(l.unitRate)} (+${l.gstPercent}% GST) = ${money(l.lineTotal)}${asked}`,
+      ];
+    }
+    return [
+      `${idx + 1}. ${l.item.name_en} — ${l.qty} ${l.item.uom} × ${money(l.unitRate)}${asked}`,
+      `   Taxable: ${money(l.taxable)} + GST ${l.gstPercent}% (${money(l.gst)}) = *${money(l.lineTotal)}*`,
+    ];
+  });
 
   const lines: string[] = [
     `*R.N. Chemicals — ${heading} #${q.id}*`,
     `Status: *${statusLabel}*`,
-    `Date: ${date(q.created_at)}`,
+    `Date: ${dateTime(q.created_at)}`,
     q.business_name ? `Customer: ${q.business_name}` : "",
     `Phone: ${q.phone}`,
     `Delivery: ${q.delivery_address}`,
     "",
-    "*Items:*",
-    ...totals.lines.map(
-      (l, idx) =>
-        `${idx + 1}. ${l.item.name_en} — ${l.qty} ${l.item.uom} × ${money(l.unitRate)} (+${l.gstPercent}% GST) = ${money(l.lineTotal)}`,
-    ),
+    "*Bill Items:*",
+    ...itemLines,
     "",
     `Taxable Subtotal: ${money(totals.subtotal)}`,
+    `CGST (50%): ${money(totals.cgst)}`,
+    `SGST (50%): ${money(totals.sgst)}`,
     `Total GST: ${money(totals.gstTotal)}`,
     `*Grand Total (incl. GST): ${money(totals.grandTotal)}*`,
+    `In Words: ${amountInWordsINR(totals.grandTotal)}`,
   ];
 
   if (totals.savings > 0.01) {
-    lines.push(`Savings vs list rate: ${money(totals.savings)}`);
+    lines.push(`Discount vs list rate: −${money(totals.savings)}`);
   }
   if (q.customer_note) {
     lines.push("", `Note: ${q.customer_note}`);
@@ -60,7 +84,7 @@ export function formatOrderWhatsAppMessage(
   lines.push(
     "",
     footerByStatus[q.status] ?? "Please contact us for any questions.",
-    `R.N. Chemicals, Jaipur | ${BUSINESS_PHONE_DISPLAY}${contactEmail ? ` | ${contactEmail}` : ""}`,
+    `R.N. Chemicals, Jaipur | +91 ${BUSINESS_PHONE_DISPLAY}${contactEmail ? ` | ${contactEmail}` : ""}`,
   );
 
   return lines.filter((l, i, arr) => l !== "" || (i > 0 && arr[i - 1] !== "")).join("\n");

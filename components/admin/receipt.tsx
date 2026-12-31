@@ -13,6 +13,7 @@ import {
 } from "@/lib/quotes";
 import {
   BUSINESS_PHONE_DISPLAY,
+  BUSINESS_PHONE_TEL,
   buildWhatsAppUrl,
   formatOrderWhatsAppMessage,
 } from "@/lib/whatsapp";
@@ -193,15 +194,18 @@ export function ReceiptSheet({ quote }: { quote: Quote }) {
 export function ReceiptModal({
   quote,
   onClose,
+  recipient = "customer",
 }: {
   quote: Quote | null;
   onClose: () => void;
+  recipient?: "customer" | "owner";
 }) {
   const [copied, setCopied] = useState(false);
   if (!quote) return null;
 
   const waMessage = formatOrderWhatsAppMessage(quote, contactEmail || undefined);
-  const waCustomerUrl = buildWhatsAppUrl(quote.phone, waMessage);
+  const waTargetPhone = recipient === "owner" ? BUSINESS_PHONE_TEL : quote.phone;
+  const waPrimaryUrl = buildWhatsAppUrl(waTargetPhone, waMessage);
   const waForwardUrl = buildWhatsAppUrl(null, waMessage);
 
   async function copyMessage() {
@@ -241,13 +245,15 @@ export function ReceiptModal({
                 variant="secondary"
                 className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
               >
-                <a href={waCustomerUrl} target="_blank" rel="noreferrer">
+                <a href={waPrimaryUrl} target="_blank" rel="noopener noreferrer">
                   <MessageCircle />
-                  WhatsApp Customer
+                  {recipient === "owner"
+                    ? "WhatsApp Owner"
+                    : "WhatsApp Customer"}
                 </a>
               </Button>
               <Button asChild size="sm" variant="outline" className="rounded-full">
-                <a href={waForwardUrl} target="_blank" rel="noreferrer">
+                <a href={waForwardUrl} target="_blank" rel="noopener noreferrer">
                   <Share2 />
                   Forward
                 </a>

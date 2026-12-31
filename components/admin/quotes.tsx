@@ -7,6 +7,7 @@ import {
   FileText,
   MessageCircle,
   PackageMinus,
+  PackagePlus,
   Phone,
   Share2,
   Trash2,
@@ -17,12 +18,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { money } from "@/lib/catalog";
+import { safeTelHref } from "@/lib/safe-url";
 import {
+  allowedTransitions,
   calcOrderTotals,
   dateTime,
   isLocked,
   statusMeta,
-  statuses,
   type Quote,
 } from "@/lib/quotes";
 import {
@@ -126,7 +128,8 @@ export function OrderCard({
       const { error } = await db
         .from("quote_items")
         .update({ final_negotiated_rate: rate })
-        .eq("id", i.id);
+        .eq("id", i.id)
+        .eq("quote_id", q.id);
       if (error) {
         setBusy(false);
         return setMsg(error.message);
@@ -148,17 +151,17 @@ export function OrderCard({
   }
 
   async function deductStock() {
-    if (!trackedOrderItems.length) return;
+    if (!trackedOrderItems.length || q.stock_deducted_at) return;
     const summary = trackedOrderItems
       .map((item) => {
         const current = stockByProductId.get(item.product_id!) ?? 0;
-        const next = Math.max(0, current - item.quantity);
+        const next = current - item.quantity;
         return `• ${item.name_en}: ${current} → ${next} (-${item.quantity})`;
       })
       .join("\n");
     if (
       !confirm(
-        `Deduct ordered quantities from inventory for Order #${q.id}?\n\n${summary}\n\nOnly click OK once per order.`,
+        `Atomically deduct ordered quantities from inventory for Order #${q.id}?\n\n${summary}\n\nThis can only be run once per order.`,
       )
     ) {
       return;
@@ -166,21 +169,32 @@ export function OrderCard({
 
     setBusy(true);
     setMsg("");
-    const db = createClient();
-    for (const item of trackedOrderItems) {
-      const current = stockByProductId.get(item.product_id!) ?? 0;
-      const next = Math.max(0, current - item.quantity);
-      const { error } = await db
-        .from("products")
-        .update({ stock: next })
-        .eq("id", item.product_id!);
-      if (error) {
-        setBusy(false);
-        return setMsg(`Failed updating ${item.name_en}: ${error.message}`);
-      }
-    }
+    const { data, error } = await createClient().rpc("deduct_quote_stock", {
+      p_quote_id: q.id,
+    });
     setBusy(false);
-    setMsg("Inventory stock deducted for tracked items in this order.");
+    if (error) return setMsg(error.message);
+    setMsg(`Inventory deducted atomically for ${data} tracked item(s).`);
+    await reload();
+  }
+
+  async function restockStock() {
+    if (!q.stock_deducted_at || q.stock_restocked_at) return;
+    if (
+      !confirm(
+        `Restock deducted inventory quantities for cancelled Order #${q.id}?\n\nThis can only be run once per order.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setMsg("");
+    const { data, error } = await createClient().rpc("restock_quote_stock", {
+      p_quote_id: q.id,
+    });
+    setBusy(false);
+    if (error) return setMsg(error.message);
+    setMsg(`Inventory restocked atomically for ${data} tracked item(s).`);
     await reload();
   }
 
@@ -212,7 +226,8 @@ export function OrderCard({
     const { error } = await createClient()
       .from("quote_notes")
       .delete()
-      .eq("id", noteId);
+      .eq("id", noteId)
+      .eq("quote_id", q.id);
     if (error) return setMsg(error.message);
     await reload();
   }
@@ -278,24 +293,26 @@ export function OrderCard({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button asChild size="sm" variant="secondary" className="rounded-full">
-            <a href={`tel:${q.phone}`}>
-              <Phone />
-              Call
-            </a>
-          </Button>
+          {safeTelHref(q.phone) && (
+            <Button asChild size="sm" variant="secondary" className="rounded-full">
+              <a href={safeTelHref(q.phone)!}>
+                <Phone />
+                Call
+              </a>
+            </Button>
+          )}
           <Button
             asChild
             size="sm"
             className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
           >
-            <a href={waCustomerUrl} target="_blank" rel="noreferrer">
+            <a href={waCustomerUrl} target="_blank" rel="noopener noreferrer">
               <MessageCircle />
               WhatsApp Order
             </a>
           </Button>
           <Button asChild size="sm" variant="outline" className="rounded-full">
-            <a href={waForwardUrl} target="_blank" rel="noreferrer">
+            <a href={waForwardUrl} target="_blank" rel="noopener noreferrer">
               <Share2 />
               Forward
             </a>
@@ -465,7 +482,8 @@ export function OrderCard({
             )}
 
             {(q.status === "accepted" || q.status === "dispatched") &&
-              trackedOrderItems.length > 0 && (
+              trackedOrderItems.length > 0 &&
+              !q.stock_deducted_at && (
                 <Button
                   type="button"
                   size="sm"
@@ -479,15 +497,43 @@ export function OrderCard({
                 </Button>
               )}
 
+            {q.stock_deducted_at && !q.stock_restocked_at && (
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                Stock deducted
+              </span>
+            )}
+
+            {q.status === "cancelled" &&
+              q.stock_deducted_at &&
+              !q.stock_restocked_at && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  className="rounded-full"
+                  onClick={restockStock}
+                >
+                  <PackagePlus />
+                  Restock inventory
+                </Button>
+              )}
+
+            {q.stock_restocked_at && (
+              <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300">
+                Stock restocked
+              </span>
+            )}
+
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span>Status:</span>
               <select
                 value={q.status}
-                disabled={busy}
+                disabled={busy || (allowedTransitions[q.status]?.length ?? 1) <= 1}
                 onChange={(e) => setStatus(e.target.value)}
                 className="glass h-8 rounded-full px-3 text-xs capitalize text-foreground"
               >
-                {statuses.map((s) => (
+                {(allowedTransitions[q.status] ?? [q.status]).map((s) => (
                   <option key={s} value={s}>
                     {statusMeta[s]?.label ?? s}
                   </option>

@@ -1,12 +1,14 @@
 import { Button } from "@/components/ui/button";
 import { ContactForm } from "@/components/contact-form";
+import { safeMailtoHref } from "@/lib/safe-url";
 
 const places = [["Pratap Nagar", "267/224, Sector 26, Pratap Nagar, Sanganer, Jaipur 302033"], ["Sitapura", "RIICO, Sitapura Industrial Area, Sanganer, Jaipur 302033"]];
 
 export default function Page() {
   const email = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
+  const mailtoHref = safeMailtoHref(email);
   return <div className="space-y-5">
-    <h1 className="text-4xl font-semibold tracking-tight">Contact us</h1>
+    <h1 className="canvas-title text-4xl font-semibold tracking-tight">Contact us</h1>
     <div className="grid items-start gap-5 md:grid-cols-2">
       <div className="glass space-y-4 rounded-3xl p-6">
         <p className="font-semibold">Mr. Neeraj Sharma</p>
@@ -14,7 +16,7 @@ export default function Page() {
           <Button asChild className="rounded-full"><a href="tel:+919414695652">Call 94146 95652</a></Button>
           <Button asChild variant="secondary" className="rounded-full"><a href="https://wa.me/919414695652">WhatsApp</a></Button>
         </div>
-        {email && <a className="block underline" href={`mailto:${email}`}>{email}</a>}
+        {mailtoHref && <a className="block underline" href={mailtoHref}>{email}</a>}
       </div>
       <ContactForm />
     </div>

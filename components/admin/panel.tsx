@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { money } from "@/lib/catalog";
+import { safeMailtoHref, safeTelHref } from "@/lib/safe-url";
 import {
   calcOrderTotals,
   date,
@@ -251,7 +252,14 @@ export function AdminPanel() {
 
   async function deleteMessage(id: number) {
     if (!confirm("Delete this customer message?")) return;
-    await createClient().from("contact_messages").delete().eq("id", id);
+    const { error: delErr } = await createClient()
+      .from("contact_messages")
+      .delete()
+      .eq("id", id);
+    if (delErr) {
+      setError(`Could not delete message: ${delErr.message}`);
+      return;
+    }
     await load();
   }
 
@@ -263,10 +271,10 @@ export function AdminPanel() {
       <div className="print-hide space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-4xl font-semibold tracking-tight">
+            <h1 className="canvas-title text-4xl font-semibold tracking-tight">
               Admin Dashboard
             </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="canvas-subtitle mt-1 text-sm">
               Manage inventory, order history, GST receipts, and WhatsApp order
               updates.
             </p>
@@ -528,9 +536,11 @@ export function AdminPanel() {
                 </div>
                 <p className="whitespace-pre-wrap">{m.message}</p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button asChild size="xs" variant="secondary" className="rounded-full">
-                    <a href={`tel:${m.phone}`}>Call {m.phone}</a>
-                  </Button>
+                  {safeTelHref(m.phone) && (
+                    <Button asChild size="xs" variant="secondary" className="rounded-full">
+                      <a href={safeTelHref(m.phone)!}>Call {m.phone}</a>
+                    </Button>
+                  )}
                   <Button
                     asChild
                     size="xs"
@@ -539,16 +549,16 @@ export function AdminPanel() {
                     <a
                       href={buildInquiryWhatsAppUrl(m.phone, m.name)}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                     >
                       <MessageCircle />
                       WhatsApp Reply
                     </a>
                   </Button>
-                  {m.email && (
+                  {safeMailtoHref(m.email) && (
                     <a
                       className="text-xs underline text-muted-foreground"
-                      href={`mailto:${m.email}`}
+                      href={safeMailtoHref(m.email)!}
                     >
                       {m.email}
                     </a>

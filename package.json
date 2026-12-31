@@ -6,7 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:authz": "node --env-file-if-exists=.env.local --test tests/access-control.test.mjs",
+    "test:auth": "node --env-file-if-exists=.env.local --test tests/auth-security.test.mjs",
+    "test:tx": "node --test tests/transaction-integrity.test.mjs",
+    "test:qty": "node --test tests/quantity-validation.test.mjs",
+    "test:urls": "node --test tests/url-safety.test.mjs",
+    "test:inj": "node --env-file-if-exists=.env.local --test tests/injection-prevention.test.mjs",
+    "test:jwt": "node --test tests/jwt-and-limits.test.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "scan:secrets:history": "node scripts/scan-secrets.mjs --history"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",

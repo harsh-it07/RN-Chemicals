@@ -1,25 +1,58 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isApiPath, isPublicPath } from "./auth";
 import { key, url } from "./env";
+import { validateVerifiedClaims } from "./jwt";
 
-const protectedPrefixes = ["/admin"];
 const cacheHeaders = ["cache-control", "expires", "pragma"] as const;
 
-function isProtectedPath(pathname: string): boolean {
-  return protectedPrefixes.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+function denyUnauthenticated(
+  request: NextRequest,
+  sourceResponse: NextResponse,
+  sessionError: boolean,
+): NextResponse {
+  if (isApiPath(request.nextUrl.pathname)) {
+    const res = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    res.headers.set("Cache-Control", "private, no-store");
+    for (const cookie of sourceResponse.cookies.getAll()) {
+      res.cookies.set(cookie);
+    }
+    return res;
+  }
+
+  const loginUrl = request.nextUrl.clone();
+  loginUrl.pathname = "/account";
+  loginUrl.search = "";
+  loginUrl.searchParams.set(
+    "next",
+    `${request.nextUrl.pathname}${request.nextUrl.search}`,
   );
+  if (sessionError) {
+    loginUrl.searchParams.set("reason", "session");
+  }
+
+  const redirectResponse = NextResponse.redirect(loginUrl);
+  redirectResponse.headers.set("Cache-Control", "private, no-store");
+  for (const cookie of sourceResponse.cookies.getAll()) {
+    redirectResponse.cookies.set(cookie);
+  }
+  for (const header of cacheHeaders) {
+    const value = sourceResponse.headers.get(header);
+    if (value) redirectResponse.headers.set(header, value);
+  }
+  return redirectResponse;
 }
 
-// Refreshes the Auth session cookie and guards protected routes.
+// Deny-by-default session proxy: refreshes Auth cookies and blocks non-public routes when unauthenticated.
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
+  const pathname = request.nextUrl.pathname;
+  const requiresAuth = !isPublicPath(pathname);
+
+  // Fail closed when Supabase configuration is absent.
   if (!url || !key) {
-    if (isProtectedPath(request.nextUrl.pathname)) {
-      const loginUrl = request.nextUrl.clone();
-      loginUrl.pathname = "/account";
-      loginUrl.search = "";
-      return NextResponse.redirect(loginUrl);
+    if (requiresAuth) {
+      return denyUnauthenticated(request, supabaseResponse, true);
     }
     return supabaseResponse;
   }
@@ -45,29 +78,20 @@ export async function updateSession(request: NextRequest) {
   if (error) {
     console.error("[proxy] getClaims error:", error.message);
   }
-  const hasUser = Boolean(data?.claims);
+  const claimCheck = data
+    ? validateVerifiedClaims(data.header, data.claims, url)
+    : { ok: false as const, reason: "no_claims" };
+  const hasUser = claimCheck.ok;
 
-  if (isProtectedPath(request.nextUrl.pathname) && !hasUser) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/account";
-    loginUrl.search = "";
-    loginUrl.searchParams.set(
-      "next",
-      `${request.nextUrl.pathname}${request.nextUrl.search}`,
-    );
-    if (error) {
-      loginUrl.searchParams.set("reason", "session");
-    }
+  if (requiresAuth && !hasUser) {
+    return denyUnauthenticated(request, supabaseResponse, Boolean(error));
+  }
 
-    const redirectResponse = NextResponse.redirect(loginUrl);
-    for (const cookie of supabaseResponse.cookies.getAll()) {
-      redirectResponse.cookies.set(cookie);
-    }
-    for (const header of cacheHeaders) {
-      const value = supabaseResponse.headers.get(header);
-      if (value) redirectResponse.headers.set(header, value);
-    }
-    return redirectResponse;
+  if (requiresAuth || pathname.startsWith("/account") || pathname.startsWith("/auth")) {
+    supabaseResponse.headers.set("Cache-Control", "private, no-store");
+  }
+  if (pathname.startsWith("/auth")) {
+    supabaseResponse.headers.set("Referrer-Policy", "no-referrer");
   }
 
   return supabaseResponse;
