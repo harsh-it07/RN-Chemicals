@@ -10,7 +10,8 @@ const SECRET_PATTERNS = [
   { name: "Private Key Block", regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g },
   { name: "Postgres URI With Password", regex: /postgres(?:ql)?:\/\/[^:\s]+:[^@\s[\]]+@/g },
   { name: "AWS Access Key ID", regex: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: "R2 Secret Access Key Assignment", regex: /R2_SECRET_ACCESS_KEY\s*[:=]\s*["']?[A-Fa-f0-9]{32,}["']?/g },
+  { name: "Cloudinary URL With Secret", regex: /cloudinary:\/\/[0-9]+:[A-Za-z0-9_-]{10,}@/g },
+  { name: "Cloudinary API Secret Assignment", regex: /CLOUDINARY_API_SECRET\s*[:=]\s*["']?[A-Za-z0-9_-]{16,}["']?/g },
   { name: "GitHub Token", regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/g },
   { name: "Google API Key", regex: /AIza[0-9A-Za-z_-]{35}/g },
   { name: "Slack Token", regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
@@ -85,7 +86,7 @@ if (fs.existsSync(envLocal)) {
     const m = line.match(/^\s*(NEXT_PUBLIC_[A-Z0-9_]+)\s*=/);
     if (
       m &&
-      /(SECRET|SERVICE_ROLE|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|ACCESS_KEY|R2_ACCOUNT)/i.test(
+      /(SECRET|SERVICE_ROLE|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|ACCESS_KEY|API_KEY|CLOUDINARY_)/i.test(
         m[1],
       )
     ) {

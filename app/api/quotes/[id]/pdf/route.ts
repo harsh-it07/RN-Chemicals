@@ -1,7 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { generateBillPdfBytes } from "@/lib/pdf-bill";
-import { getR2PrivatePdf, isR2PrivateConfigured, putR2PrivatePdf } from "@/lib/r2";
-import { buildBillObjectKey } from "@/lib/r2-keys";
 import { SlidingWindowLimiter } from "@/lib/rate-limit";
 import type { Quote } from "@/lib/quotes";
 import { createClient } from "@/lib/supabase/server";
@@ -78,62 +76,26 @@ export async function GET(
     );
   }
 
+  // Generate PDF bills on the fly in memory (0 bytes stored on Supabase or public CDNs).
   const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || undefined;
-  const typedQuote = quote as Quote;
+  let pdfBytes: Uint8Array;
+  try {
+    pdfBytes = await generateBillPdfBytes(quote as Quote, contactEmail);
+  } catch {
+    return NextResponse.json(
+      { error: "Could not generate PDF bill." },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
+
   const download = request.nextUrl.searchParams.get("download") === "1";
   const safeFilename = `RN-Chemicals-Bill-${quoteId}.pdf`;
-  const r2PrivateReady = isR2PrivateConfigured();
-  const billObjectKey = buildBillObjectKey({
-    id: typedQuote.id,
-    status: typedQuote.status,
-    total_amount: typedQuote.total_amount,
-    business_name: typedQuote.business_name,
-    delivery_address: typedQuote.delivery_address,
-    phone: typedQuote.phone,
-    customer_note: typedQuote.customer_note,
-    contactEmail,
-    items: typedQuote.quote_items ?? [],
-  });
-
-  let pdfBytes: Uint8Array | null = null;
-  let storageHeader = "live";
-
-  if (r2PrivateReady) {
-    try {
-      pdfBytes = await getR2PrivatePdf(billObjectKey);
-      if (pdfBytes) storageHeader = "r2-hit";
-    } catch (err) {
-      console.error("[pdf] R2 read failed, regenerating:", err instanceof Error ? err.message : "unknown");
-    }
-  }
-
-  if (!pdfBytes) {
-    try {
-      pdfBytes = await generateBillPdfBytes(typedQuote, contactEmail);
-    } catch {
-      return NextResponse.json(
-        { error: "Could not generate PDF bill." },
-        { status: 500, headers: NO_STORE_HEADERS },
-      );
-    }
-
-    if (r2PrivateReady) {
-      try {
-        await putR2PrivatePdf(billObjectKey, pdfBytes, safeFilename);
-        storageHeader = "r2-stored";
-      } catch (err) {
-        console.error("[pdf] R2 archive failed:", err instanceof Error ? err.message : "unknown");
-      }
-    }
-  }
-
   const body = Buffer.from(pdfBytes);
 
   return new NextResponse(body, {
     status: 200,
     headers: {
       ...NO_STORE_HEADERS,
-      "X-PDF-Storage": storageHeader,
       "Content-Type": "application/pdf",
       "Content-Length": String(body.byteLength),
       "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${safeFilename}"`,

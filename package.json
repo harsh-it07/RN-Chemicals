@@ -12,14 +12,13 @@
     "test:tx": "node --test tests/transaction-integrity.test.mjs",
     "test:qty": "node --test tests/quantity-validation.test.mjs",
     "test:urls": "node --test tests/url-safety.test.mjs",
-    "test:r2": "node --test tests/r2-storage.test.mjs",
+    "test:cloudinary": "node --test tests/cloudinary-storage.test.mjs",
     "test:inj": "node --env-file-if-exists=.env.local --test tests/injection-prevention.test.mjs",
     "test:jwt": "node --test tests/jwt-and-limits.test.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "scan:secrets:history": "node scripts/scan-secrets.mjs --history"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1200.0",
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/noto-sans-devanagari": "^6.0.0",
     "@supabase/ssr": "^0.12.7",

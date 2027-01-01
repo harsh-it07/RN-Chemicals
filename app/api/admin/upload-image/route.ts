@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { MAX_IMAGE_BYTES, validateUploadedImage } from "@/lib/file-upload";
 import { ConcurrencyGuard, SlidingWindowLimiter, withTimeout } from "@/lib/rate-limit";
-import { isR2ImagesConfigured, uploadR2ProductImage } from "@/lib/r2";
-import { buildProductImageObjectKey } from "@/lib/r2-keys";
+import { isCloudinaryConfigured, uploadCloudinaryProductImage } from "@/lib/cloudinary";
 import { createClient } from "@/lib/supabase/server";
 import { key, url } from "@/lib/supabase/env";
 
@@ -106,10 +105,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Fail closed if Cloudflare R2 is not configured (never fall back to Supabase Storage).
-  if (!isR2ImagesConfigured()) {
+  // Fail closed if Cloudinary is not configured (never fall back to Supabase Storage).
+  if (!isCloudinaryConfigured()) {
     return NextResponse.json(
-      { error: "Cloudflare R2 image storage is not configured yet." },
+      { error: "Cloudinary image storage is not configured yet." },
       { status: 503, headers: NO_STORE_HEADERS },
     );
   }
@@ -175,19 +174,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Server-generated CSPRNG UUID key ignores any user-supplied filename.
-    const safeKey = buildProductImageObjectKey(validation.ext);
+    // Upload verified image bytes via signed server-side Cloudinary REST call.
     let publicUrl: string;
     try {
-      publicUrl = await uploadR2ProductImage(
-        safeKey,
+      publicUrl = await uploadCloudinaryProductImage(
         bytes,
         validation.mime,
+        validation.ext,
         UPLOAD_TIMEOUT_MS,
       );
     } catch {
       return NextResponse.json(
-        { error: "Could not store image in Cloudflare R2. Please try again." },
+        { error: "Could not store image in Cloudinary. Please try again." },
         { status: 500, headers: NO_STORE_HEADERS },
       );
     }
