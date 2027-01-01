@@ -24,7 +24,8 @@ A wholesale housekeeping and chemical supplies storefront, GST bill/receipt gene
 ## Tech Stack
 
 - **Frontend / Server:** Next.js `16.5.2` (App Router, Turbopack), React `19.3.1`, TypeScript `5`, Tailwind CSS `v4`, Radix UI, Framer Motion
-- **Backend / Database:** Supabase (Postgres 17, Auth with `ES256` asymmetric JWKS, PostgREST, Storage) via `@supabase/ssr` `0.12.7` and `@supabase/supabase-js` `2.121.0`
+- **Backend / Database:** Supabase (Postgres 17, Auth with `ES256` asymmetric JWKS, PostgREST) via `@supabase/ssr` `0.12.7` and `@supabase/supabase-js` `2.121.0`
+- **Media & PDFs:** Cloudinary Free (signed SHA-256 REST uploads for admin product photos, zero extra SDK), `pdf-lib` (on-the-fly in-memory A4 GST PDF bills; `0 bytes` stored on Supabase or public CDNs)
 - **CLI:** Supabase CLI `3.8.0` (`devDependencies`)
 
 ## Local Setup
@@ -40,6 +41,11 @@ A wholesale housekeeping and chemical supplies storefront, GST bill/receipt gene
    NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable-key>
    NEXT_PUBLIC_CONTACT_EMAIL= # optional
+
+   # Cloudinary Free (server-only — never prefix with NEXT_PUBLIC_)
+   CLOUDINARY_CLOUD_NAME=<cloud-name>
+   CLOUDINARY_API_KEY=<api-key>
+   CLOUDINARY_API_SECRET=<api-secret>
    ```
    Optional production environment variables:
    - `NEXT_PUBLIC_SITE_URL` — canonical HTTPS origin used for auth callbacks and CSRF `Origin` validation.
@@ -82,7 +88,8 @@ where id = (select id from auth.users where email = 'OWNER_EMAIL');
 - **No `service_role` key** is used anywhere in the application; all access uses the user's JWT bounded by Postgres RLS, column-level grants, `CHECK` constraints, and triggers.
 - **Deny-by-default routing (`lib/supabase/proxy.ts`, `lib/supabase/auth.ts`):** Unlisted routes redirect to `/account` (`307`) or return `401 JSON` on `/api/*`. JWTs are verified against Supabase's `ES256` JWKS plus explicit `alg`, `typ`, `iss`, `aud`, `role`, `sub`, `exp`, `nbf`, and `iat` checks (`lib/supabase/jwt.ts`).
 - **Admin & MFA enforcement (`lib/supabase/authz.ts`):** Server routes verify `db.auth.getUser()`, `profiles.role === 'admin'`, and `aal2` whenever the admin has TOTP 2FA enrolled.
-- **Upload hardening (`POST /api/admin/upload-image`):** Checks `Origin` / `Sec-Fetch-Site` (CSRF), admin + MFA, per-admin rate limit (`10/min`), pre-body `Content-Length` (`<= 2 MiB + 64 KiB`), concurrency cap (`4`), `15s` timeouts, binary magic bytes (JPEG/PNG/WebP), and server-generated UUID filenames (`upsert: false`).
+- **Upload hardening (`POST /api/admin/upload-image`):** Checks `Origin` / `Sec-Fetch-Site` (CSRF), admin + MFA, per-admin rate limit (`10/min`), pre-body `Content-Length` (`<= 2 MiB + 64 KiB`), concurrency cap (`4`), `15s` timeouts, binary magic bytes (JPEG/PNG/WebP), and SHA-256 signed uploads to Cloudinary (`rn-chemicals/products`, server-generated UUID `public_id`, `overwrite: false`, strict `res.cloudinary.com/<cloudName>/image/upload/` response validation). Never falls back to Supabase Storage.
+- **PDF bill generation (`GET /api/quotes/[id]/pdf`):** Authenticates caller (`getUser()`), enforces RLS ownership/admin role, rate-limits (`20/min`), and generates A4 GST invoices in memory (`private, no-store`, `nosniff`) so customer PII is never stored on a public CDN.
 - **Browser hardening (`next.config.ts`):** Restrictive `Content-Security-Policy` (preserving static/ISR rendering), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`, and `poweredByHeader: false`.
 - **Auth config (`supabase/config.jsonc`):** `minimum_password_length: 8`, `email.enable_confirmations: true`, `email.otp_length: 8`, `email.otp_expiry: 600` (10 min), `email.secure_password_change: true`, refresh-token rotation enabled, `oauth_server.enabled: false`, and Auth rate limits (`15`/5 min sign-in/up, `10`/5 min verify).
 
@@ -96,6 +103,7 @@ npm run test:auth            # Auth callback single-flow, replay rejection, reco
 npm run test:tx              # Per-line GST rounding, CGST/SGST split, state machine
 npm run test:qty             # Strict integer quantity, stock, rate, and cart sanitization bounds
 npm run test:urls            # mailto:/tel:/image_url safety validators
+npm run test:cloudinary      # Cloudinary cloud name, SHA-256 signature, URL & security checks
 npm run test:inj             # XSS/SQLi/FormData static scan, upload magic bytes, CSP/COOP/CORP/CSRF
 npm run test:jwt             # ES256 JWT allowlist & claims, limiter, concurrency, timeout, RNG check
 npm run scan:secrets         # Scan source, config, CI, migrations, tests, and .next build
@@ -116,6 +124,8 @@ npx supabase db query --remote --file tests/url-constraints.test.sql
 ## Production Deployment Checklist
 
 - Set **`NEXT_PUBLIC_SITE_URL`** to your live HTTPS domain and configure matching **Site URL** / **Additional Redirect URLs** in Supabase Auth.
+- Add **`CLOUDINARY_CLOUD_NAME`**, **`CLOUDINARY_API_KEY`**, and **`CLOUDINARY_API_SECRET`** as server-only **Secret** env vars (Production/Preview) for admin product photo uploads.
+- Keep **`vercel.json`** region set near your Supabase region (`dub1` for `eu-west-1`) so dynamic/Auth/API requests avoid cross-continent roundtrips while ISR pages (`/`, `/products`) serve from the nearest edge CDN.
 - Configure a **custom SMTP provider** in Supabase Auth (built-in email sending is tightly rate-limited for testing).
 - Enable **Leaked Password Protection** in the Supabase Auth dashboard (if available on your plan).
 - Terminate **TLS / HTTP/2** with **HSTS** (`Strict-Transport-Security`) and configure **distributed edge/WAF rate limiting** (or swap `lib/rate-limit.ts` to Redis/Upstash) for multi-instance hosting.
