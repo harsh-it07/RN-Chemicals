@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { FileText, MessageCircle } from "lucide-react";
+import { Download, FileText, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReceiptModal, ReceiptSheet } from "@/components/admin/receipt";
 import { createClient } from "@/lib/supabase/client";
@@ -9,8 +9,9 @@ import { money } from "@/lib/catalog";
 import { date, isFinal, listTotal, statusMeta, type Quote } from "@/lib/quotes";
 import {
   BUSINESS_PHONE_TEL,
-  buildWhatsAppUrl,
-  formatOrderWhatsAppMessage,
+  buildPdfDownloadUrl,
+  buildPdfFilename,
+  shareOrDownloadBillPdf,
 } from "@/lib/whatsapp";
 
 const steps = ["Pending", "Negotiating", "Finalized", "Dispatched"];
@@ -21,8 +22,6 @@ const stage: Record<string, number> = {
   accepted: 2,
   dispatched: 3,
 };
-
-const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || undefined;
 
 async function fetchUserQuotes(userId: string) {
   return await createClient()
@@ -35,6 +34,8 @@ async function fetchUserQuotes(userId: string) {
 export function MyQuotes({ userId }: { userId: string }) {
   const [quotes, setQuotes] = useState<Quote[] | null>(null);
   const [receiptQuote, setReceiptQuote] = useState<Quote | null>(null);
+  const [busyPdfId, setBusyPdfId] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -71,11 +72,36 @@ export function MyQuotes({ userId }: { userId: string }) {
     await load();
   }
 
+  async function sendPdf(q: Quote) {
+    setBusyPdfId(q.id);
+    setNotice("");
+    const result = await shareOrDownloadBillPdf(q, BUSINESS_PHONE_TEL, {
+      openWhatsAppFallback: true,
+    });
+    setBusyPdfId(null);
+    if (result.mode === "shared") {
+      setNotice(`Shared PDF bill (${buildPdfFilename(q.id)}) to WhatsApp.`);
+    } else if (result.mode === "downloaded") {
+      setNotice(
+        result.popupBlocked
+          ? `Downloaded ${buildPdfFilename(q.id)}. Open WhatsApp to 94146 95652 and attach it.`
+          : `Downloaded ${buildPdfFilename(q.id)} and opened WhatsApp — attach the PDF and press Send.`,
+      );
+    } else if (result.mode === "error") {
+      setNotice(result.message);
+    }
+  }
+
   return (
     <section className="space-y-4">
       <h2 className="canvas-title text-2xl font-bold tracking-tight">
         My quotes
       </h2>
+      {notice && (
+        <p role="status" className="text-sm font-medium text-foreground">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm font-semibold text-primary">
           {error}
@@ -90,10 +116,6 @@ export function MyQuotes({ userId }: { userId: string }) {
         </p>
       )}
       {quotes?.map((q) => {
-        const waUrl = buildWhatsAppUrl(
-          BUSINESS_PHONE_TEL,
-          formatOrderWhatsAppMessage(q, contactEmail),
-        );
         const label = statusMeta[q.status]?.label ?? q.status;
 
         return (
@@ -162,13 +184,24 @@ export function MyQuotes({ userId }: { userId: string }) {
             </p>
             <div className="flex flex-wrap gap-2.5 pt-1">
               <Button
+                type="button"
+                size="sm"
+                disabled={busyPdfId === q.id}
+                className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
+                onClick={() => sendPdf(q)}
+              >
+                <MessageCircle className="size-4" />
+                {busyPdfId === q.id ? "Preparing PDF..." : "Send PDF on WhatsApp"}
+              </Button>
+              <Button
                 asChild
                 size="sm"
-                className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
+                variant="outline"
+                className="rounded-full"
               >
-                <a href={waUrl} target="_blank" rel="noopener noreferrer">
-                  <MessageCircle className="size-4" />
-                  Send Bill on WhatsApp
+                <a href={buildPdfDownloadUrl(q.id)}>
+                  <Download className="size-4" />
+                  Download PDF
                 </a>
               </Button>
               <Button

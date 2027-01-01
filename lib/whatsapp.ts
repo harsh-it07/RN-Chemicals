@@ -101,3 +101,99 @@ export function buildInquiryWhatsAppUrl(phone: string, name: string): string {
   const msg = `Namaste ${name}, thank you for contacting R.N. Chemicals, Jaipur. How can we help you today?`;
   return buildWhatsAppUrl(phone, msg);
 }
+
+export function buildPdfDownloadUrl(quoteId: number): string {
+  return `/api/quotes/${quoteId}/pdf?download=1`;
+}
+
+export function buildPdfFilename(quoteId: number): string {
+  return `RN-Chemicals-Bill-${quoteId}.pdf`;
+}
+
+/**
+ * Short 2-line caption paired with the attached/downloaded PDF bill (replaces long text bills).
+ */
+export function formatShortPdfWhatsAppMessage(q: Quote): string {
+  const totals = calcOrderTotals(q.quote_items);
+  const label = ["accepted", "dispatched"].includes(q.status) ? "Receipt" : "Bill / Quote";
+  const customer = q.business_name ? ` (${q.business_name})` : "";
+  return `Namaste R.N. Chemicals, please find ${label} #${q.id}${customer} PDF attached.\nItems: ${q.quote_items.length} | Grand Total (incl. GST): ${money(totals.grandTotal)}`;
+}
+
+export type PdfShareResult =
+  | { mode: "shared" }
+  | { mode: "cancelled" }
+  | { mode: "downloaded"; popupBlocked: boolean }
+  | { mode: "error"; message: string };
+
+/**
+ * Fetches the authoritative server-generated PDF bill:
+ * - On mobile browsers supporting Web Share files, opens the native share sheet with the actual PDF attached.
+ * - On desktop browsers (where wa.me cannot attach files), auto-downloads the PDF and opens WhatsApp chat
+ *   with a short caption so the user only drops/attaches the PDF file instead of pasting text.
+ */
+export async function shareOrDownloadBillPdf(
+  q: Quote,
+  targetPhone: string | null = BUSINESS_PHONE_TEL,
+  options?: { openWhatsAppFallback?: boolean },
+): Promise<PdfShareResult> {
+  const filename = buildPdfFilename(q.id);
+  const caption = formatShortPdfWhatsAppMessage(q);
+  const shouldOpenWa = options?.openWhatsAppFallback ?? true;
+
+  let blob: Blob;
+  try {
+    const res = await fetch(buildPdfDownloadUrl(q.id), {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { mode: "error", message: "Could not generate the PDF bill. Please try again." };
+    }
+    blob = await res.blob();
+  } catch {
+    return { mode: "error", message: "Network error while generating the PDF bill." };
+  }
+
+  const pdfFile = new File([blob], filename, { type: "application/pdf" });
+
+  // Mobile / Web Share API with file attachment support
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [pdfFile] })
+  ) {
+    try {
+      await navigator.share({
+        files: [pdfFile],
+        title: `R.N. Chemicals Bill #${q.id}`,
+        text: caption,
+      });
+      return { mode: "shared" };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return { mode: "cancelled" };
+      }
+      // Fall through to download + WhatsApp chat fallback
+    }
+  }
+
+  // Desktop fallback: download the PDF file cleanly + open WhatsApp with short PDF caption
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+
+  let popupBlocked = false;
+  if (shouldOpenWa) {
+    const waUrl = buildWhatsAppUrl(targetPhone, caption);
+    const popup = window.open(waUrl, "_blank", "noopener,noreferrer");
+    popupBlocked = !popup;
+  }
+  return { mode: "downloaded", popupBlocked };
+}

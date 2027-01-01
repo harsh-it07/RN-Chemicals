@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Dialog } from "radix-ui";
-import { Copy, Check, Printer, Share2, MessageCircle, X } from "lucide-react";
+import { Copy, Check, Download, Printer, Share2, MessageCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { money } from "@/lib/catalog";
 import {
@@ -14,8 +14,10 @@ import {
 import {
   BUSINESS_PHONE_DISPLAY,
   BUSINESS_PHONE_TEL,
+  buildPdfDownloadUrl,
   buildWhatsAppUrl,
   formatOrderWhatsAppMessage,
+  shareOrDownloadBillPdf,
 } from "@/lib/whatsapp";
 
 const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
@@ -201,12 +203,33 @@ export function ReceiptModal({
   recipient?: "customer" | "owner";
 }) {
   const [copied, setCopied] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState("");
   if (!quote) return null;
 
   const waMessage = formatOrderWhatsAppMessage(quote, contactEmail || undefined);
   const waTargetPhone = recipient === "owner" ? BUSINESS_PHONE_TEL : quote.phone;
-  const waPrimaryUrl = buildWhatsAppUrl(waTargetPhone, waMessage);
   const waForwardUrl = buildWhatsAppUrl(null, waMessage);
+
+  async function sendPdfOnWhatsApp() {
+    if (!quote) return;
+    setPdfBusy(true);
+    setPdfStatus("");
+    const result = await shareOrDownloadBillPdf(quote, waTargetPhone, {
+      openWhatsAppFallback: true,
+    });
+    setPdfBusy(false);
+    if (result.mode === "shared") setPdfStatus("PDF shared to WhatsApp.");
+    else if (result.mode === "downloaded") {
+      setPdfStatus(
+        result.popupBlocked
+          ? "PDF downloaded — attach it in WhatsApp."
+          : "PDF downloaded & WhatsApp opened — attach the PDF and tap Send.",
+      );
+    } else if (result.mode === "error") {
+      setPdfStatus(result.message);
+    }
+  }
 
   async function copyMessage() {
     try {
@@ -243,14 +266,26 @@ export function ReceiptModal({
                 asChild
                 size="sm"
                 variant="secondary"
-                className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
+                className="rounded-full"
               >
-                <a href={waPrimaryUrl} target="_blank" rel="noopener noreferrer">
-                  <MessageCircle />
-                  {recipient === "owner"
-                    ? "WhatsApp Owner"
-                    : "WhatsApp Customer"}
+                <a href={buildPdfDownloadUrl(quote.id)}>
+                  <Download />
+                  Download PDF
                 </a>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={pdfBusy}
+                className="rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
+                onClick={sendPdfOnWhatsApp}
+              >
+                <MessageCircle />
+                {pdfBusy
+                  ? "Preparing..."
+                  : recipient === "owner"
+                    ? "Send PDF to Owner"
+                    : "Send PDF to Customer"}
               </Button>
               <Button asChild size="sm" variant="outline" className="rounded-full">
                 <a href={waForwardUrl} target="_blank" rel="noopener noreferrer">
@@ -274,6 +309,12 @@ export function ReceiptModal({
               </Dialog.Close>
             </div>
           </div>
+
+          {pdfStatus && (
+            <p role="status" className="border-b bg-emerald-500/10 px-4 py-2 text-xs font-medium text-emerald-800 sm:px-6 dark:text-emerald-200">
+              {pdfStatus}
+            </p>
+          )}
 
           <div className="flex-1 overflow-y-auto bg-slate-100 p-3 sm:p-6">
             <div className="overflow-hidden rounded-2xl shadow-sm">

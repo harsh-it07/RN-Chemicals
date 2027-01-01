@@ -159,6 +159,16 @@ test("static check: upload-image enforces explicit CSRF Origin and Sec-Fetch-Sit
   assert.equal(src.includes("getExpectedOrigin"), true);
 });
 
+test("HTTP: unauthenticated GET /api/quotes/:id/pdf is denied with 401 and no-store", async (t) => {
+  if (!(await hasLiveApp())) return t.skip(`No live app at ${APP_URL}`);
+
+  for (const id of ["1", "0", "-1", "abc"]) {
+    const res = await fetch(`${APP_URL}/api/quotes/${id}/pdf`, { redirect: "manual" });
+    assert.ok([400, 401].includes(res.status), `expected 400/401 for id=${id}, got ${res.status}`);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+  }
+});
+
 test("Supabase REST: SQL/PostgREST injection payloads on products fail closed", async (t) => {
   if (!SUPA_URL || !SUPA_KEY) return t.skip("Supabase env vars not set");
 

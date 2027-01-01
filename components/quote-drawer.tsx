@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Dialog } from "radix-ui";
 import { motion, AnimatePresence, useDragControls } from "framer-motion";
-import { Check, Copy, FileText, MessageCircle, Phone, X } from "lucide-react";
+import { Download, FileText, MessageCircle, Phone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -29,8 +29,11 @@ import { connected, useUser } from "@/lib/use-user";
 import {
   BUSINESS_PHONE_DISPLAY,
   BUSINESS_PHONE_TEL,
+  buildPdfDownloadUrl,
+  buildPdfFilename,
   buildWhatsAppUrl,
-  formatOrderWhatsAppMessage,
+  formatShortPdfWhatsAppMessage,
+  shareOrDownloadBillPdf,
 } from "@/lib/whatsapp";
 
 type Item = {
@@ -41,8 +44,6 @@ type Item = {
   gst_percent: number;
 };
 
-const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || undefined;
-
 export function QuoteDrawer() {
   const cart = useCart();
   const { user } = useUser();
@@ -51,9 +52,9 @@ export function QuoteDrawer() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [profile, setProfile] = useState<Record<string, string | null>>({});
   const [sentQuote, setSentQuote] = useState<Quote | null>(null);
-  const [waPopup, setWaPopup] = useState<"idle" | "opened" | "blocked">("idle");
+  const [pdfNotice, setPdfNotice] = useState("");
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
-  const [copiedBill, setCopiedBill] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const ids = cart.map((l) => l.product_id).join();
@@ -62,9 +63,9 @@ export function QuoteDrawer() {
   useEffect(() => {
     const show = () => {
       setSentQuote(null);
-      setWaPopup("idle");
+      setPdfNotice("");
+      setPdfBusy(false);
       setShowReceipt(false);
-      setCopiedBill(false);
       setError("");
       setOpen(true);
     };
@@ -203,33 +204,53 @@ export function QuoteDrawer() {
     setSentQuote(finalQuote);
     setCart([]);
 
-    // Immediately open WhatsApp to the owner's number with the full bill & receipt pre-filled.
-    const waUrl = buildWhatsAppUrl(
+    // Automatically download the server-generated PDF bill & open owner WhatsApp with a short caption
+    // (no giant text bill; browsers cannot silently attach files to wa.me links).
+    setPdfBusy(true);
+    const waShortUrl = buildWhatsAppUrl(
       BUSINESS_PHONE_TEL,
-      formatOrderWhatsAppMessage(finalQuote, contactEmail),
+      formatShortPdfWhatsAppMessage(finalQuote),
     );
-    const popup = window.open(waUrl, "_blank", "noopener,noreferrer");
-    setWaPopup(popup ? "opened" : "blocked");
+    const result = await shareOrDownloadBillPdf(finalQuote, BUSINESS_PHONE_TEL, {
+      openWhatsAppFallback: true,
+    });
+    setPdfBusy(false);
+    if (result.mode === "shared") {
+      setPdfNotice(`PDF bill (${buildPdfFilename(finalQuote.id)}) shared to WhatsApp.`);
+    } else if (result.mode === "downloaded") {
+      setPdfNotice(
+        result.popupBlocked
+          ? `PDF bill (${buildPdfFilename(finalQuote.id)}) downloaded. Tap the green button below to open WhatsApp to ${BUSINESS_PHONE_DISPLAY} and attach the PDF.`
+          : `PDF bill (${buildPdfFilename(finalQuote.id)}) downloaded and WhatsApp opened to ${BUSINESS_PHONE_DISPLAY} — attach the downloaded PDF and tap Send.`,
+      );
+    } else if (result.mode === "error") {
+      // Fallback: open WhatsApp chat directly with short caption and let user retry PDF download
+      window.open(waShortUrl, "_blank", "noopener,noreferrer");
+      setPdfNotice(result.message);
+    }
   }
 
   const desktop = open && matchMedia("(min-width: 768px)").matches;
   const hidden = desktop ? { x: "100%", y: 0 } : { x: 0, y: "100%" };
-  const ownerWaMessage = sentQuote
-    ? formatOrderWhatsAppMessage(sentQuote, contactEmail)
-    : "";
-  const ownerWaUrl = sentQuote
-    ? buildWhatsAppUrl(BUSINESS_PHONE_TEL, ownerWaMessage)
-    : "";
   const billTotals = sentQuote ? calcOrderTotals(sentQuote.quote_items) : null;
 
-  async function copyBill() {
-    if (!ownerWaMessage) return;
-    try {
-      await navigator.clipboard.writeText(ownerWaMessage);
-      setCopiedBill(true);
-      setTimeout(() => setCopiedBill(false), 2000);
-    } catch {
-      setError("Could not copy automatically. Use the WhatsApp or Print button.");
+  async function sendPdfWhatsApp() {
+    if (!sentQuote) return;
+    setPdfBusy(true);
+    const result = await shareOrDownloadBillPdf(sentQuote, BUSINESS_PHONE_TEL, {
+      openWhatsAppFallback: true,
+    });
+    setPdfBusy(false);
+    if (result.mode === "shared") {
+      setPdfNotice(`PDF bill (${buildPdfFilename(sentQuote.id)}) shared successfully.`);
+    } else if (result.mode === "downloaded") {
+      setPdfNotice(
+        result.popupBlocked
+          ? `PDF downloaded (${buildPdfFilename(sentQuote.id)}). Open WhatsApp to ${BUSINESS_PHONE_DISPLAY} and attach it.`
+          : `PDF downloaded (${buildPdfFilename(sentQuote.id)}). Attach it in the opened WhatsApp chat and press Send.`,
+      );
+    } else if (result.mode === "error") {
+      setPdfNotice(result.message);
     }
   }
 
@@ -284,63 +305,48 @@ export function QuoteDrawer() {
                     <div role="status" className="space-y-4 py-4">
                       <div className="space-y-1.5">
                         <h3 className="text-xl font-bold">
-                          Bill &amp; Quote #{sentQuote.id} ready
+                          PDF Bill #{sentQuote.id} ready
                         </h3>
                         <p className="text-sm text-muted-foreground italic">
-                          {waPopup === "opened"
-                            ? `WhatsApp opened with your complete bill pre-filled for ${BUSINESS_PHONE_DISPLAY} — just tap Send to deliver the order.`
-                            : waPopup === "blocked"
-                              ? `Your browser blocked the automatic WhatsApp pop-up. Tap the green button below to open WhatsApp to ${BUSINESS_PHONE_DISPLAY} with your full bill and press Send.`
-                              : `Send your complete bill directly to ${BUSINESS_PHONE_DISPLAY} on WhatsApp, or print / save the PDF receipt below.`}
+                          {pdfNotice ||
+                            `Your complete GST bill is ready as a PDF (${buildPdfFilename(sentQuote.id)}). Share it straight to ${BUSINESS_PHONE_DISPLAY} on WhatsApp — on phones it attaches the PDF directly; on desktop it downloads the PDF and opens the owner's WhatsApp chat.`}
                         </p>
-                        {ownerWaUrl.length > 3800 && (
-                          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">
-                            Large order detected — if WhatsApp clips any items,
-                            tap Copy Full Bill and paste it directly into the
-                            chat.
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex flex-col gap-2">
                         <Button
-                          asChild
+                          type="button"
                           size="lg"
+                          disabled={pdfBusy}
                           className="w-full rounded-full bg-emerald-600 text-white hover:bg-emerald-700"
+                          onClick={sendPdfWhatsApp}
                         >
-                          <a
-                            href={ownerWaUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <MessageCircle className="size-4.5" />
-                            Send Bill to Owner on WhatsApp
-                          </a>
+                          <MessageCircle className="size-4.5" />
+                          {pdfBusy
+                            ? "Preparing PDF..."
+                            : "Send PDF Bill on WhatsApp"}
                         </Button>
                         <div className="grid grid-cols-2 gap-2">
                           <Button
-                            type="button"
+                            asChild
                             size="lg"
                             variant="secondary"
                             className="w-full rounded-full"
-                            onClick={() => setShowReceipt(true)}
                           >
-                            <FileText className="size-4" />
-                            View / Print Bill
+                            <a href={buildPdfDownloadUrl(sentQuote.id)}>
+                              <Download className="size-4" />
+                              Download PDF
+                            </a>
                           </Button>
                           <Button
                             type="button"
                             size="lg"
                             variant="outline"
                             className="w-full rounded-full"
-                            onClick={copyBill}
+                            onClick={() => setShowReceipt(true)}
                           >
-                            {copiedBill ? (
-                              <Check className="size-4" />
-                            ) : (
-                              <Copy className="size-4" />
-                            )}
-                            {copiedBill ? "Copied" : "Copy Bill"}
+                            <FileText className="size-4" />
+                            View Receipt
                           </Button>
                         </div>
                         <Button
@@ -557,13 +563,14 @@ export function QuoteDrawer() {
                             disabled={busy || loaded !== ids || !rows.length}
                           >
                             {busy
-                              ? "Preparing bill..."
-                              : "Submit Quote & Send Bill"}
+                              ? "Generating PDF bill..."
+                              : "Submit Quote & Get PDF Bill"}
                           </Button>
                           <p className="text-xs italic text-muted-foreground">
-                            No payment now. Submitting saves your bill and opens
-                            WhatsApp directly to {BUSINESS_PHONE_DISPLAY} with
-                            the full itemized order and GST receipt.
+                            No payment now. Submitting saves your order, creates
+                            a GST PDF bill, and opens WhatsApp for{" "}
+                            {BUSINESS_PHONE_DISPLAY} so you can attach or share
+                            the PDF directly.
                           </p>
                         </form>
                       ) : (
