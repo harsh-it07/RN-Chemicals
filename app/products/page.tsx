@@ -1,19 +1,9 @@
 import { Catalog } from "@/components/catalog";
 import { getProducts } from "@/lib/catalog";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
-export default async function Page({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    category?: string | string[];
-    q?: string | string[];
-  }>;
-}) {
-  const { category, q } = await searchParams;
-  const initialCategory = Array.isArray(category) ? category[0] : category ?? "";
-  const initialQuery = Array.isArray(q) ? q[0] : q ?? "";
+export default async function Page() {
   return (
     <div className="space-y-5">
       <div>
@@ -24,11 +14,7 @@ export default async function Page({
           Wholesale rates before GST. Add items to your quote to request bulk pricing.
         </p>
       </div>
-      <Catalog
-        products={await getProducts()}
-        initialCategory={initialCategory}
-        initialQuery={initialQuery}
-      />
+      <Catalog products={await getProducts()} />
     </div>
   );
 }

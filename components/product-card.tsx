@@ -18,14 +18,14 @@ import {
 } from "lucide-react";
 import { money, type Product } from "@/lib/catalog";
 import { safeImageSrc } from "@/lib/safe-url";
-import { addToQuote, useCart } from "@/lib/cart";
+import { addToQuote } from "@/lib/cart";
 import {
   clampOrderQty,
   MAX_ORDER_QTY,
   MIN_ORDER_QTY,
   parseUnitRate,
 } from "@/lib/quantities";
-import { toggleSaved, useSaved } from "@/lib/saved";
+import { toggleSaved } from "@/lib/saved";
 
 export function categoryStyle(category: string) {
   if (/Taski/i.test(category)) return { Icon: Sparkles };
@@ -77,14 +77,15 @@ export function Thumb({
 
 export function ProductCard({
   p,
+  saved = false,
+  inQuoteQty = 0,
   className = "",
 }: {
   p: Product;
+  saved?: boolean;
+  inQuoteQty?: number;
   className?: string;
 }) {
-  const saved = useSaved().includes(p.id);
-  const inQuoteQty = useCart().find((l) => l.product_id === p.id)?.quantity ?? 0;
-
   const [qty, setQty] = useState(1);
   const [rateInput, setRateInput] = useState("");
   const [justAdded, setJustAdded] = useState(false);
@@ -111,11 +112,7 @@ export function ProductCard({
   }
 
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 12 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.12 }}
-      transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+    <article
       className={`glass liquid-refract liquid-hover group flex flex-col rounded-[1.5rem] p-3.5 ${className}`}
     >
       <motion.button
@@ -124,7 +121,7 @@ export function ProductCard({
         aria-label={saved ? `Remove ${p.name_en} from saved` : `Save ${p.name_en}`}
         aria-pressed={saved}
         onClick={handleSave}
-        className="glass-pill absolute top-5 right-5 z-10 grid size-10 place-items-center rounded-full"
+        className="absolute top-5 right-5 z-10 grid size-10 place-items-center rounded-full border border-black/8 bg-white/85 shadow-sm transition hover:bg-white dark:border-white/15 dark:bg-black/55 dark:hover:bg-black/75"
       >
         <Heart
           className={`size-4.5 transition ${saved ? "fill-primary text-primary" : "text-foreground"}`}
@@ -250,6 +247,6 @@ export function ProductCard({
           )}
         </motion.button>
       </div>
-    </motion.article>
+    </article>
   );
 }

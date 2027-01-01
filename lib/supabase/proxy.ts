@@ -49,6 +49,20 @@ export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const requiresAuth = !isPublicPath(pathname);
 
+  // Fast path: anonymous visitors on public pages don't need a Supabase Auth roundtrip.
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+  if (!requiresAuth && !hasAuthCookie) {
+    if (pathname.startsWith("/account") || pathname.startsWith("/auth")) {
+      supabaseResponse.headers.set("Cache-Control", "private, no-store");
+    }
+    if (pathname.startsWith("/auth")) {
+      supabaseResponse.headers.set("Referrer-Policy", "no-referrer");
+    }
+    return supabaseResponse;
+  }
+
   // Fail closed when Supabase configuration is absent.
   if (!url || !key) {
     if (requiresAuth) {

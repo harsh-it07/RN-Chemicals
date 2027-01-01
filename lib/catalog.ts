@@ -8,7 +8,16 @@ export const lists = { pratap_nagar: "Pratap Nagar rates", sitapura: "Sitapura r
 export async function getProducts(): Promise<Product[]> {
   if (!url || !key) return [];
   const db = createClient(url, key, { auth: { persistSession: false } });
-  const [p, c] = await Promise.all([db.from("products").select("*").eq("is_active", true).order("name_en"), db.from("categories").select("id,name")]);
+  const [p, c] = await Promise.all([
+    db
+      .from("products")
+      .select(
+        "id,category_id,name_en,name_hi,description,uom,hsn_code,base_rate,gst_percent,price_list,image_url",
+      )
+      .eq("is_active", true)
+      .order("name_en"),
+    db.from("categories").select("id,name"),
+  ]);
   if (p.error || c.error) { console.error(p.error ?? c.error); return []; }
   const names = new Map(c.data.map((x) => [x.id, x.name as string]));
   return p.data.map((x) => ({ ...x, category: names.get(x.category_id) ?? "Other" }));

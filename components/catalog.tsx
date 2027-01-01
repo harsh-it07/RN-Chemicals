@@ -1,15 +1,19 @@
 "use client";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { Clock, Heart, Search, X } from "lucide-react";
 import { ProductCard } from "./product-card";
 import { lists, type Product } from "@/lib/catalog";
+import { useCart } from "@/lib/cart";
 import {
   addRecentSearch,
   clearRecentSearches,
   useRecentSearches,
   useSaved,
 } from "@/lib/saved";
+
+const PAGE_SIZE = 24;
 
 function Pill({
   on,
@@ -45,7 +49,7 @@ function Pill({
   );
 }
 
-export function Catalog({
+function CatalogContent({
   products,
   initialCategory = "",
   initialQuery = "",
@@ -55,11 +59,22 @@ export function Catalog({
   initialQuery?: string;
 }) {
   const savedIds = useSaved();
+  const cart = useCart();
   const recent = useRecentSearches();
   const [list, setList] = useState("pratap_nagar");
   const [cat, setCat] = useState(initialCategory);
   const [q, setQ] = useState(initialQuery);
   const [savedOnly, setSavedOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
+  const cartQtyMap = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const line of cart) {
+      map.set(line.product_id, (map.get(line.product_id) ?? 0) + line.quantity);
+    }
+    return map;
+  }, [cart]);
 
   const inList = useMemo(
     () => products.filter((p) => p.price_list === list),
@@ -73,14 +88,17 @@ export function Catalog({
   const shown = useMemo(() => {
     const term = q.trim().toLowerCase();
     return inList.filter((p) => {
-      if (savedOnly && !savedIds.includes(p.id)) return false;
+      if (savedOnly && !savedSet.has(p.id)) return false;
       if (cat && p.category !== cat) return false;
       if (!term) return true;
       return `${p.name_en} ${p.name_hi ?? ""} ${p.category} ${p.hsn_code ?? ""}`
         .toLowerCase()
         .includes(term);
     });
-  }, [inList, cat, q, savedOnly, savedIds]);
+  }, [inList, cat, q, savedOnly, savedSet]);
+
+  const visible = shown.slice(0, visibleCount);
+  const remaining = Math.max(0, shown.length - visible.length);
 
   function onSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -99,6 +117,7 @@ export function Catalog({
               onClick={() => {
                 setList(k);
                 setCat("");
+                setVisibleCount(PAGE_SIZE);
               }}
             >
               {label}
@@ -109,7 +128,10 @@ export function Catalog({
         <button
           type="button"
           aria-pressed={savedOnly}
-          onClick={() => setSavedOnly((v) => !v)}
+          onClick={() => {
+            setSavedOnly((v) => !v);
+            setVisibleCount(PAGE_SIZE);
+          }}
           className={`inline-flex h-12 items-center gap-2 rounded-full px-5 text-[14px] font-semibold transition ${
             savedOnly ? "glass-active font-bold" : "glass-pill text-foreground"
           }`}
@@ -130,14 +152,20 @@ export function Catalog({
           aria-label="Search products"
           placeholder="Search in English, हिन्दी, category, or HSN code..."
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setVisibleCount(PAGE_SIZE);
+          }}
           className="min-w-0 flex-1 bg-transparent text-[14px] font-normal text-foreground outline-none placeholder:italic placeholder:text-muted-foreground"
         />
         {q && (
           <button
             type="button"
             aria-label="Clear search"
-            onClick={() => setQ("")}
+            onClick={() => {
+              setQ("");
+              setVisibleCount(PAGE_SIZE);
+            }}
             className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-muted"
           >
             <X className="size-4" />
@@ -154,7 +182,10 @@ export function Catalog({
             <button
               key={term}
               type="button"
-              onClick={() => setQ(term)}
+              onClick={() => {
+                setQ(term);
+                setVisibleCount(PAGE_SIZE);
+              }}
               className="glass-pill rounded-full px-2.5 py-0.5 text-[11px] font-medium hover:opacity-85"
             >
               {term}
@@ -173,7 +204,15 @@ export function Catalog({
       <div className="no-scrollbar max-w-full overflow-x-auto pb-1">
         <div className="glass-pill inline-flex w-max gap-1 rounded-full p-1.5">
           {categories.map((c) => (
-            <Pill key={c || "all"} group="cat" on={cat === c} onClick={() => setCat(c)}>
+            <Pill
+              key={c || "all"}
+              group="cat"
+              on={cat === c}
+              onClick={() => {
+                setCat(c);
+                setVisibleCount(PAGE_SIZE);
+              }}
+            >
               {c || "All"}
             </Pill>
           ))}
@@ -181,16 +220,33 @@ export function Catalog({
       </div>
 
       <p className="canvas-subtitle text-[14px] italic tabular-nums">
-        Showing {shown.length} {shown.length === 1 ? "item" : "items"}
+        Showing {visible.length} of {shown.length} {shown.length === 1 ? "item" : "items"}
         {cat ? ` in ${cat}` : ""}
         {savedOnly ? " (saved)" : ""}
       </p>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
-        {shown.map((p) => (
-          <ProductCard key={p.id} p={p} />
+        {visible.map((p) => (
+          <ProductCard
+            key={p.id}
+            p={p}
+            saved={savedSet.has(p.id)}
+            inQuoteQty={cartQtyMap.get(p.id) ?? 0}
+          />
         ))}
       </div>
+
+      {remaining > 0 && (
+        <div className="flex justify-center pt-2">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+            className="glass-pill liquid-hover h-12 rounded-full px-8 text-[14px] font-bold text-foreground"
+          >
+            Show more products ({remaining} remaining)
+          </button>
+        </div>
+      )}
 
       {!shown.length && (
         <div className="glass rounded-3xl p-8 text-center text-sm text-muted-foreground">
@@ -202,5 +258,27 @@ export function Catalog({
         </div>
       )}
     </div>
+  );
+}
+
+function CatalogFromUrl({ products }: { products: Product[] }) {
+  const sp = useSearchParams();
+  const initialCategory = sp.get("category") ?? "";
+  const initialQuery = sp.get("q") ?? "";
+  return (
+    <CatalogContent
+      key={`${initialCategory}|${initialQuery}`}
+      products={products}
+      initialCategory={initialCategory}
+      initialQuery={initialQuery}
+    />
+  );
+}
+
+export function Catalog({ products }: { products: Product[] }) {
+  return (
+    <Suspense fallback={<CatalogContent products={products} />}>
+      <CatalogFromUrl products={products} />
+    </Suspense>
   );
 }

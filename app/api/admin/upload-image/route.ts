@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { MAX_IMAGE_BYTES, validateUploadedImage } from "@/lib/file-upload";
 import { ConcurrencyGuard, SlidingWindowLimiter, withTimeout } from "@/lib/rate-limit";
+import { isR2ImagesConfigured, uploadR2ProductImage } from "@/lib/r2";
+import { buildProductImageObjectKey } from "@/lib/r2-keys";
 import { createClient } from "@/lib/supabase/server";
 import { key, url } from "@/lib/supabase/env";
 
@@ -104,6 +106,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Fail closed if Cloudflare R2 is not configured (never fall back to Supabase Storage).
+  if (!isR2ImagesConfigured()) {
+    return NextResponse.json(
+      { error: "Cloudflare R2 image storage is not configured yet." },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
+
   // Reject oversized request bodies before buffering multipart data in memory.
   const rawContentLength = request.headers.get("content-length");
   if (rawContentLength !== null) {
@@ -165,28 +175,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Server-generated CSPRNG UUID filename ignores any user-supplied filename.
-    const safePath = `${crypto.randomUUID()}.${validation.ext}`;
-    const bucket = db.storage.from("product-images");
-    const { error: uploadError } = await withTimeout(
-      bucket.upload(safePath, bytes, {
-        contentType: validation.mime,
-        cacheControl: "31536000",
-        upsert: false,
-      }),
-      UPLOAD_TIMEOUT_MS,
-      "Storage upload",
-    );
-
-    if (uploadError) {
+    // Server-generated CSPRNG UUID key ignores any user-supplied filename.
+    const safeKey = buildProductImageObjectKey(validation.ext);
+    let publicUrl: string;
+    try {
+      publicUrl = await uploadR2ProductImage(
+        safeKey,
+        bytes,
+        validation.mime,
+        UPLOAD_TIMEOUT_MS,
+      );
+    } catch {
       return NextResponse.json(
-        { error: "Could not store image. Please try again." },
+        { error: "Could not store image in Cloudflare R2. Please try again." },
         { status: 500, headers: NO_STORE_HEADERS },
       );
     }
 
     return NextResponse.json(
-      { url: bucket.getPublicUrl(safePath).data.publicUrl },
+      { url: publicUrl },
       { status: 201, headers: NO_STORE_HEADERS },
     );
   } finally {
